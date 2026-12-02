@@ -4,12 +4,9 @@ import inspect
 import json
 import time
 from dataclasses import dataclass
-from typing import Callable, TypeGuard
 
 DATABASE = "lab10_database.json"
-MAX_RECORDS = 200
-GROUP_ORDER = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_"
-GROUP_FIRST = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
 DICT = {
     "groups": {
@@ -46,121 +43,84 @@ class Record:
     b: int
 
 
-def is_int(x: object) -> TypeGuard[int]:
-    return type(x) is int
+def good_id(x) -> bool:
+    return type(x) == int and 1 <= x <= 9999
 
 
-def valid_id(x: object) -> bool:
-    return is_int(x) and 1 <= x <= 9999
-
-
-def valid_group(x: object) -> bool:
-    if type(x) is not str or len(x) < 1 or len(x) > 8:
+def good_group(x) -> bool:
+    if type(x) != str or len(x) < 1 or len(x) > 8:
         return False
-    if x[0] not in GROUP_FIRST:
+    if x[0] not in LETTERS:
         return False
-    for c in x[1:]:
-        if c not in GROUP_ORDER:
+    for c in x:
+        if c not in LETTERS and c not in "0123456789_":
             return False
     return True
 
 
-def valid_values(a: object, b: object) -> bool:
-    if not is_int(a) or not is_int(b):
+def good_ab(a, b) -> bool:
+    if type(a) != int or type(b) != int:
         return False
-    return 0 <= a <= 10000 and 0 <= b <= 10000 and b <= a
+    return 0 <= a <= 10000 and 0 <= b <= a
 
 
-def valid_record(r: object) -> bool:
-    if not isinstance(r, Record):
-        return False
-    return valid_id(r.id) and valid_group(r.group) and valid_values(r.a, r.b)
+def good_record(r: Record) -> bool:
+    return good_id(r.id) and good_group(r.group) and good_ab(r.a, r.b)
 
 
-def record_from_dict(d: object) -> Record:
-    if type(d) is not dict or set(d.keys()) != {"id", "group", "a", "b"}:
+def make_record(d) -> Record:
+    if type(d) != dict or sorted(d.keys()) != ["a", "b", "group", "id"]:
         raise ValueError("ДАНІ")
     r = Record(d["id"], d["group"], d["a"], d["b"])
-    if not valid_record(r):
+    if not good_record(r):
         raise ValueError("ДАНІ")
     return r
 
 
-def copy_record(r: Record) -> Record:
-    return Record(r.id, r.group, r.a, r.b)
-
-
-def score(r: Record) -> int:
+def percent(r: Record) -> int:
     if r.a == 0:
         return 0
     return (r.a - r.b) * 100 // r.a
 
 
-def group_key(code: str) -> list[int]:
-    return [GROUP_ORDER.index(c) for c in code]
-
-
-def group_title(code: str, dictionary: dict) -> str:
+def group_name(code: str, dictionary: dict) -> str:
     if code in dictionary["groups"]:
-        return f"{code} ({dictionary['groups'][code]})"
+        return code + " (" + dictionary["groups"][code] + ")"
     return code
 
 
 class Registry:
     def __init__(self, records: list[Record]):
-        if type(records) is not list or len(records) > MAX_RECORDS:
+        if len(records) > 200:
             raise ValueError("ДАНІ")
-        ids = set()
+        ids = []
         for r in records:
-            if not valid_record(r) or r.id in ids:
+            if not good_record(r) or r.id in ids:
                 raise ValueError("ДАНІ")
-            ids.add(r.id)
-        self.records = [copy_record(r) for r in records]
+            ids.append(r.id)
+        self.records = [Record(r.id, r.group, r.a, r.b) for r in records]
 
     def snapshot(self) -> list[Record]:
-        return [copy_record(r) for r in self.records]
-
-
-def reject_constant(name: str) -> None:
-    raise json.JSONDecodeError("Invalid constant", name, 0)
-
-
-def parse_json(text: str) -> object:
-    return json.loads(text, parse_constant=reject_constant)
+        return [Record(r.id, r.group, r.a, r.b) for r in self.records]
 
 
 def load_registry(path: str) -> Registry:
-    with open(path, "rb") as f:
-        data = f.read()
-    try:
-        text = data.decode("utf-8")
-    except UnicodeDecodeError:
-        raise json.JSONDecodeError("Invalid UTF-8", "", 0)
-    items = parse_json(text)
-    if type(items) is not list:
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    if type(data) != list:
         raise ValueError("ДАНІ")
-    records = [record_from_dict(d) for d in items]
+    records = []
+    for d in data:
+        records.append(make_record(d))
     return Registry(records)
 
 
 def save_registry(registry: Registry, path: str) -> None:
-    records = sort_records(registry.snapshot(), lambda r: r.id)
-    data = [{"id": r.id, "group": r.group, "a": r.a, "b": r.b} for r in records]
+    data = []
+    for r in sorted(registry.records, key=lambda r: r.id):
+        data.append({"id": r.id, "group": r.group, "a": r.a, "b": r.b})
     with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
-        f.write("\n")
-
-
-def sort_records(records: list[Record], key: Callable) -> list[Record]:
-    res = list(records)
-    for i in range(1, len(res)):
-        cur = res[i]
-        j = i - 1
-        while j >= 0 and key(res[j]) > key(cur):
-            res[j + 1] = res[j]
-            j = j - 1
-        res[j + 1] = cur
-    return res
 
 
 def linear_search(records: list[Record], q: int) -> Record | None:
@@ -184,17 +144,17 @@ def binary_search(records: list[Record], q: int) -> Record | None:
     return None
 
 
-def timed(label: str, log: list, clock: Callable[[], float] = time.perf_counter) -> Callable:
-    def decorator(func: Callable) -> Callable:
+def timed(label: str, log: list, clock=time.perf_counter):
+    def decorator(func):
         @functools.wraps(func)
         def wrapper(*args, **kwargs):
             start = clock()
             try:
                 result = func(*args, **kwargs)
-            except BaseException:
-                log.append((label, False, max(0, clock() - start)))
+            except Exception:
+                log.append((label, False, clock() - start))
                 raise
-            log.append((label, True, max(0, clock() - start)))
+            log.append((label, True, clock() - start))
             return result
         return wrapper
     return decorator
@@ -203,70 +163,63 @@ def timed(label: str, log: list, clock: Callable[[], float] = time.perf_counter)
 journal: list = []
 
 
-def find_index(records: list[Record], q: int) -> int:
-    for i in range(len(records)):
-        if records[i].id == q:
-            return i
-    return -1
-
-
 def apply_command(registry: Registry, raw: str) -> str:
     """Зміна реєстру."""
-    if type(raw) is not str or len(raw) < 1 or len(raw) > 1000:
-        raise ValueError("ДАНІ")
     try:
-        cmd = parse_json(raw)
+        cmd = json.loads(raw)
     except ValueError:
         raise ValueError("ДАНІ")
-    if type(cmd) is not dict:
+    if type(cmd) != dict:
         raise ValueError("ДАНІ")
     op = cmd.get("op")
-    keys = set(cmd.keys())
+    keys = sorted(cmd.keys())
     records = registry.records
 
     if op == "ADD":
-        if keys != {"op", "record"}:
+        if keys != ["op", "record"]:
             raise ValueError("ДАНІ")
-        rec = record_from_dict(cmd["record"])
-        if find_index(records, rec.id) != -1:
+        new = make_record(cmd["record"])
+        if linear_search(records, new.id) != None:
             raise ValueError("ДУБЛЬ")
-        if len(records) >= MAX_RECORDS:
+        if len(records) >= 200:
             raise ValueError("МЕЖІ")
-        records.append(rec)
+        records.append(new)
         return "OK"
 
     if op == "ADJUST":
-        if keys != {"op", "id", "da", "db"} or not valid_id(cmd["id"]):
+        if keys != ["da", "db", "id", "op"] or not good_id(cmd["id"]):
             raise ValueError("ДАНІ")
         da = cmd["da"]
         db = cmd["db"]
-        if not is_int(da) or not is_int(db) or not -10000 <= da <= 10000 or not -10000 <= db <= 10000:
+        if type(da) != int or type(db) != int:
             raise ValueError("ДАНІ")
-        i = find_index(records, cmd["id"])
-        if i == -1:
+        if da < -10000 or da > 10000 or db < -10000 or db > 10000:
+            raise ValueError("ДАНІ")
+        rec = linear_search(records, cmd["id"])
+        if rec == None:
             raise ValueError("НЕМАЄ")
-        if not valid_values(records[i].a + da, records[i].b + db):
+        if not good_ab(rec.a + da, rec.b + db):
             raise ValueError("МЕЖІ")
-        records[i].a = records[i].a + da
-        records[i].b = records[i].b + db
+        rec.a = rec.a + da
+        rec.b = rec.b + db
         return "OK"
 
     if op == "MOVE":
-        if keys != {"op", "id", "group"} or not valid_id(cmd["id"]) or not valid_group(cmd["group"]):
+        if keys != ["group", "id", "op"] or not good_id(cmd["id"]) or not good_group(cmd["group"]):
             raise ValueError("ДАНІ")
-        i = find_index(records, cmd["id"])
-        if i == -1:
+        rec = linear_search(records, cmd["id"])
+        if rec == None:
             raise ValueError("НЕМАЄ")
-        records[i].group = cmd["group"]
+        rec.group = cmd["group"]
         return "OK"
 
     if op == "DELETE":
-        if keys != {"op", "id"} or not valid_id(cmd["id"]):
+        if keys != ["id", "op"] or not good_id(cmd["id"]):
             raise ValueError("ДАНІ")
-        i = find_index(records, cmd["id"])
-        if i == -1:
+        rec = linear_search(records, cmd["id"])
+        if rec == None:
             raise ValueError("НЕМАЄ")
-        records.pop(i)
+        records.remove(rec)
         return "OK"
 
     raise ValueError("ДАНІ")
@@ -279,27 +232,24 @@ apply_command = timed("change", journal)(apply_command)
 def analyze(registry: Registry, group: str, threshold: int, search_id: int, dictionary: dict) -> list[str]:
     """Аналіз реєстру."""
     records = registry.snapshot()
-    by_id = sort_records(records, lambda r: r.id)
-    found1 = linear_search(records, search_id)
-    found2 = binary_search(by_id, search_id)
-    if found1 != found2:
-        raise RuntimeError("Результати пошуку не збігаються")
+    found = linear_search(records, search_id)
+    found2 = binary_search(sorted(records, key=lambda r: r.id), search_id)
+    if found != found2:
+        raise RuntimeError("Пошук дав різні результати")
 
     f = dictionary["fields"]
     lines = []
-    if found1 is None:
+    if found == None:
         lines.append("Запис із заданим ідентифікатором не знайдено.")
     else:
-        lines.append(
-            f"Знайдений запис. {f['id']} - {found1.id}. {f['group']} - {group_title(found1.group, dictionary)}. "
-            f"{f['a']} - {found1.a}. {f['b']} - {found1.b}. {f['s']} - {score(found1)}."
-        )
+        lines.append(f"Знайдений запис. {f['id']} - {found.id}. {f['group']} - {group_name(found.group, dictionary)}. "
+                     f"{f['a']} - {found.a}. {f['b']} - {found.b}. {f['s']} - {percent(found)}.")
 
     selected = []
     for r in records:
-        if (group == "*" or r.group == group) and score(r) >= threshold:
+        if (group == "*" or r.group == group) and percent(r) >= threshold:
             selected.append(r)
-    selected = sort_records(selected, lambda r: (-score(r), group_key(r.group), r.id))
+    selected.sort(key=lambda r: (-percent(r), r.group, r.id))
 
     if len(selected) == 0:
         lines.append("За умовою відбору записів немає.")
@@ -307,49 +257,37 @@ def analyze(registry: Registry, group: str, threshold: int, search_id: int, dict
         lines.append("Підсумків за групами немає.")
         return lines
 
-    lines.append("Відібрані записи - " + ", ".join("№" + str(r.id) for r in selected) + ".")
+    nums = []
     total = 0
     for r in selected:
-        total += score(r)
+        nums.append("№" + str(r.id))
+        total += percent(r)
+    lines.append("Відібрані записи - " + ", ".join(nums) + ".")
     lines.append(f"Сума показників «{f['s']}» - {total}.")
 
     groups = {}
     for r in selected:
-        s = score(r)
+        p = percent(r)
         if r.group not in groups:
-            groups[r.group] = [0, 0, s]
+            groups[r.group] = [0, 0, p]
         groups[r.group][0] += 1
-        groups[r.group][1] += s
-        if s > groups[r.group][2]:
-            groups[r.group][2] = s
-    codes = sorted(groups.keys(), key=group_key)
-    for code in codes:
-        count, s_sum, s_max = groups[code]
-        lines.append(
-            f"Група {group_title(code, dictionary)}. Записів - {count}. "
-            f"Сума показників - {s_sum}. Найбільший показник - {s_max}."
-        )
+        groups[r.group][1] += p
+        groups[r.group][2] = max(groups[r.group][2], p)
+    for code in sorted(groups):
+        count, s, mx = groups[code]
+        lines.append(f"Група {group_name(code, dictionary)}. Записів - {count}. Сума показників - {s}. Найбільший показник - {mx}.")
     return lines
 
 
-def check_metadata(original: Callable, wrapped: Callable) -> bool:
-    try:
-        return (
-            getattr(wrapped, "__wrapped__", None) is original
+def check_metadata(original, wrapped) -> bool:
+    return (getattr(wrapped, "__wrapped__", None) is original
             and original.__name__ == wrapped.__name__
             and original.__doc__ == wrapped.__doc__
             and original.__annotations__ == wrapped.__annotations__
-            and inspect.signature(original) == inspect.signature(wrapped)
-        )
-    except (AttributeError, TypeError, ValueError):
-        return False
+            and inspect.signature(original) == inspect.signature(wrapped))
 
 
-def same_state(x: list[Record], y: list[Record]) -> bool:
-    return sort_records(x, lambda r: r.id) == sort_records(y, lambda r: r.id)
-
-
-def check_call(original: Callable, wrapped: Callable, before: Registry, after: Registry, args: tuple, observed: tuple) -> bool:
+def check_call(original, wrapped, before: Registry, after: Registry, args: tuple, observed: tuple) -> bool:
     if not check_metadata(original, wrapped):
         return False
     copy = Registry(before.snapshot())
@@ -357,41 +295,15 @@ def check_call(original: Callable, wrapped: Callable, before: Registry, after: R
         expected = (True, original(copy, *args))
     except Exception as e:
         expected = (False, (type(e), str(e)))
-    return expected == observed and same_state(copy.snapshot(), after.snapshot())
-
-
-def read_commands(path: str) -> list[str]:
-    with open(path, "r", encoding="utf-8", newline="") as f:
-        text = f.read()
-    if text == "":
-        return []
-    lines = text.split("\n")
-    if lines[-1] == "":
-        lines.pop()
-    res = []
-    for line in lines:
-        if line.endswith("\r"):
-            line = line[:-1]
-        res.append(line)
-    return res
-
-
-def valid_entry(entry: object, success: bool) -> bool:
-    if type(entry) is not tuple or len(entry) != 3:
-        return False
-    label, ok, elapsed = entry
-    if label != "change" or ok is not success:
-        return False
-    if type(elapsed) not in (int, float):
-        return False
-    return elapsed >= 0
+    same = sorted(copy.records, key=lambda r: r.id) == sorted(after.records, key=lambda r: r.id)
+    return expected == observed and same
 
 
 def main() -> None:
-    ops_path = input().strip()
+    ops_file = input().strip()
     group = input().strip()
-    threshold = int(input().strip())
-    search_id = int(input().strip())
+    threshold = int(input())
+    search_id = int(input())
     journal.clear()
 
     try:
@@ -406,23 +318,27 @@ def main() -> None:
         print("Помилка. База містить недопустиму структуру або записи.")
         return
 
-    commands = read_commands(ops_path)
+    with open(ops_file, encoding="utf-8") as f:
+        commands = f.read().splitlines()
+
     calls = 0
-    results = []
+    good = 0
     all_ok = True
     for i in range(len(commands)):
-        raw = commands[i]
         before = Registry(registry.snapshot())
         try:
-            observed = (True, apply_command(registry, raw))
+            observed = (True, apply_command(registry, commands[i]))
             code = "OK"
         except ValueError as e:
             observed = (False, (type(e), str(e)))
             code = str(e)
         calls += 1
-        results.append(observed[0])
         print(f"Команда {i + 1} - {MESSAGES[code]}")
-        if not check_call(original_apply_command, apply_command, before, registry, (raw,), observed):
+
+        label, ok, elapsed = journal[-1]
+        if label == "change" and ok == observed[0] and elapsed >= 0:
+            good += 1
+        if not check_call(original_apply_command, apply_command, before, registry, (commands[i],), observed):
             all_ok = False
 
     lines = analyze(registry, group, threshold, search_id, DICT)
@@ -432,11 +348,7 @@ def main() -> None:
     for line in lines:
         print(line)
 
-    entries = 0
-    for k in range(min(len(journal), len(results))):
-        if valid_entry(journal[k], results[k]):
-            entries += 1
-    text = f"Перевірка декоратора. Викликів - {calls}. Коректних записів журналу - {entries}. "
+    text = f"Перевірка декоратора. Викликів - {calls}. Коректних записів журналу - {good}. "
     if calls > 0:
         if all_ok:
             text += "Метадані й поведінку збережено."
